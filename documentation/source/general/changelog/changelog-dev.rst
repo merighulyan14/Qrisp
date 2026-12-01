@@ -100,6 +100,17 @@ New Features
   * Raises ``ValueError`` for a non-positive shot count — including a
     dynamic one, which only becomes concrete once the backend runs.
 
+- **Block encodings of second-quantized Hamiltonians.**
+  :func:`from_second_quantized <qrisp.block_encodings.BlockEncoding.from_second_quantized>`
+  constructs a BlockEncoding of a :class:`FermionicOperator` with
+  number-conserving one- and two-body terms, following
+  `arXiv:2510.08644 <https://arxiv.org/abs/2510.08644>`_. Instead of a Pauli
+  LCU, the coefficients are loaded by a SELECT-SWAP lookup and direct sampling,
+  and sparse-access oracles apply the ladder operators with their fermionic
+  signs. The coefficient precision ``m_b`` can be chosen, and the encoded
+  (rounded) operator is returned as ``encoded_operator``. Works in static
+  mode and with Jasp, including ``apply_rus`` and ``resources``.
+
 Improvements
 ------------
 

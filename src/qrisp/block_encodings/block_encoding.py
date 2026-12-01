@@ -25,6 +25,7 @@ from .constructors import (
     build_from_lcu,
     build_from_operator,
     build_from_projector,
+    build_from_second_quantized,
 )
 from .transformations import apply_inv, apply_poly, apply_pseudo_inv, apply_sim, apply_svt
 
@@ -35,6 +36,7 @@ BlockEncoding.from_foqcs_lcu_prep = classmethod(build_from_foqcs_lcu_prep)
 BlockEncoding.from_foqcs_lcu_operator = classmethod(build_from_foqcs_lcu_operator)
 BlockEncoding.from_operator = classmethod(build_from_operator)
 BlockEncoding.from_projector = classmethod(build_from_projector)
+BlockEncoding.from_second_quantized = classmethod(build_from_second_quantized)
 
 BlockEncoding.inv = apply_inv
 BlockEncoding.poly = apply_poly
