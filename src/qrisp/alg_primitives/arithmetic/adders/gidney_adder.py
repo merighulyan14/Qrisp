@@ -209,6 +209,20 @@ def _apply_classical_carry_chain(gidney_anc, b_qbs, n, a_int, ctrl):
             cx(b_qbs[0], gidney_anc[0])
 
 
+def _controlled_xor(ctrl, src, target):
+    """Apply ``target ^= ctrl AND src`` exactly, for a ``target`` that holds data.
+
+    Computes the AND into a fresh ancilla with a Gidney logical AND, copies it onto ``target`` with a CNOT and
+    uncomputes the ancilla by measurement. ``mcx(..., method="gidney")`` directly onto ``target`` would not do:
+    the logical AND is exact only for a target in |0>, and on a target in |1> it adds a relative phase.
+    """
+    anc = QuantumBool(name="gidney_xor_anc*")
+    mcx([ctrl, src], anc[0], method="gidney")
+    cx(anc[0], target)
+    mcx([ctrl, src], anc[0], method="gidney_inv")
+    anc.delete()
+
+
 def _apply_quantum_carry_chain(gidney_anc, a_qbs, b_qbs, n, c_in_qb, c_out_qb, ctrl):
     """Apply carry-chain phases for quantum input registers.
 
@@ -271,9 +285,9 @@ def _apply_quantum_carry_chain(gidney_anc, a_qbs, b_qbs, n, c_in_qb, c_out_qb, c
     # MSB carry-out and sum.
     # The carry from position n-2 toggles b_qbs[n-1].
     if ctrl is not None:
-        mcx([ctrl, gidney_anc[n - 2]], b_qbs[n - 1], method="gidney")
+        _controlled_xor(ctrl, gidney_anc[n - 2], b_qbs[n - 1])
         if c_out_qb is None:
-            mcx([ctrl, a_qbs[n - 1]], b_qbs[n - 1], method="gidney")
+            _controlled_xor(ctrl, a_qbs[n - 1], b_qbs[n - 1])
     # When c_out_qb is None:  b_qbs[n-1] is b's MSB
     #   — both the carry and a_qbs[n-1] contribute (full b += a).
     # When c_out_qb is not None:  c_out_qb was appended to b_qbs,
@@ -294,7 +308,7 @@ def _apply_quantum_carry_chain(gidney_anc, a_qbs, b_qbs, n, c_in_qb, c_out_qb, c
         if ctrl is not None:
             # ctrl is already in the qubit list, so CustomControlEnvironment
             # takes the targeting_control=True path (no double-add).
-            mcx([ctrl, a_qbs[i]], b_qbs[i], method="gidney")
+            _controlled_xor(ctrl, a_qbs[i], b_qbs[i])
             cx(gidney_anc[i - 1], a_qbs[i])
             cx(gidney_anc[i - 1], b_qbs[i])
         else:
@@ -488,7 +502,7 @@ def gidney_adder(
     if c_in_qb is not None:
         with control(n <= 1):
             if ctrl is not None:
-                mcx([ctrl, c_in_qb], b_qbs[0], method="gidney")
+                _controlled_xor(ctrl, c_in_qb, b_qbs[0])
             else:
                 cx(c_in_qb, b_qbs[0])
 
@@ -502,7 +516,7 @@ def gidney_adder(
     # The carry chain handles positions 1 .. n-1; the least-significant
     # bit is the only remaining XOR not yet performed.
     if ctrl is not None:
-        mcx([ctrl, a_qbs[0]], b_qbs[0], method="gidney")
+        _controlled_xor(ctrl, a_qbs[0], b_qbs[0])
     else:
         cx(a_qbs[0], b_qbs[0])
 

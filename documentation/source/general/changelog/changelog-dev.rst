@@ -682,6 +682,15 @@ Bug Fixes
 
   (`PR #949 <https://github.com/eclipse-qrisp/Qrisp/pull/949>`_).
 
+* Fixed wrong relative phases in the controlled :func:`~qrisp.gidney_adder`
+  with a quantum summand, i.e. ``gidney_adder(a, b, ctrl=c)`` and
+  ``with control(c): gidney_adder(a, b)``. Since ``gidney_adder`` is the
+  default in-place adder in Jasp mode, this also affected
+  ``with control(c): b += a`` there. The controlled sum bits were written into
+  ``b`` with a Gidney logical AND, which is exact only for a target in
+  :math:`\ket{0}`. They are now written through a fresh ancilla. Results on
+  basis states were already correct, so only superpositions were affected.
+
 Compatibility
 -------------
 

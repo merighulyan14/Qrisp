@@ -28,11 +28,16 @@ from qrisp import (
     control,
     cuccaro_adder,
     gidney_adder,
+    h,
+    invert,
     mcx,
     measure,
+    s,
+    s_dg,
     x,
 )
 from qrisp.alg_primitives.arithmetic.adders.gidney_adder import _extract_bit
+from qrisp.jasp import terminal_sampling
 
 EXTRACT_BIT_CASES = [
     (0, 0, 0),
@@ -1203,3 +1208,135 @@ def test_gidney_adder_dynamic_mode_with_control():
                     A, B = main(N, L, j, k)
                     assert A == j
                     assert B == (k + j) % (2**L)
+
+
+# ---------------------------------------------------------------------------
+# Phase correctness of the controlled quantum-quantum addition.
+#
+# The tests above prepare basis states and measure, which cannot detect a wrong
+# relative phase. The tests below put every input qubit into (|0> + i|1>)/sqrt(2),
+# apply the controlled addition, undo it with an exact reference built from
+# multi-controlled X gates, and require a return to |0...0> with probability 1.
+# ---------------------------------------------------------------------------
+
+
+def _exact_controlled_add(a_qubits, b_qubits, ctrl):
+    """Reference ``b += a`` (mod ``2**len(b)``) under ``ctrl``, built only from exact multi-controlled X gates.
+
+    For every bit ``a_i`` the suffix ``b[i:]`` is incremented under ``ctrl`` and ``a_i``: from the top down, each
+    ``b[j]`` is flipped when all lower bits of the suffix are one.
+    """
+    for i in range(min(len(a_qubits), len(b_qubits))):
+        suffix = b_qubits[i:]
+        for j in reversed(range(len(suffix))):
+            mcx([ctrl, a_qubits[i], *suffix[:j]], suffix[j], method="gray")
+
+
+def _decorate(qubits):
+    """Put every qubit into (|0> + i|1>)/sqrt(2), so that a wrong relative phase on any basis component is visible."""
+    for qb in qubits:
+        h(qb)
+        s(qb)
+
+
+def _undecorate(qubits):
+    """Invert :func:`_decorate`."""
+    for qb in qubits:
+        s_dg(qb)
+        h(qb)
+
+
+def _probability_all_zero(qs, qubits, compile_mcm):
+    """Probability of measuring all ``qubits`` in |0>, marginalised over any mid-circuit measurement results."""
+    qc = qs.compile(compile_mcm=compile_mcm)
+    n_mid_circuit = len(qc.clbits)
+    for qb in qubits:
+        qc.measure(qb)
+    # Result keys put clbit 0 rightmost; keep only the clbits measured here.
+    return sum(p for key, p in qc.run(shots=None).items() if set(key[::-1][n_mid_circuit:]) == {"0"})
+
+
+@pytest.mark.parametrize("compile_mcm", [False, True])
+@pytest.mark.parametrize("use_control_env", [False, True])
+@pytest.mark.parametrize("n_a, n_b", [(1, 1), (1, 3), (2, 2), (2, 3), (3, 2), (3, 3)])
+def test_gidney_adder_controlled_quantum_a_preserves_phases(n_a, n_b, use_control_env, compile_mcm):
+    """Controlled ``b += a`` with quantum ``a`` must be exact in phase, not only on basis states."""
+    # Put every input qubit into superposition.
+    a, b, ctrl = QuantumFloat(n_a), QuantumFloat(n_b), QuantumBool()
+    qubits = [*a, *b, ctrl[0]]
+    _decorate(qubits)
+
+    # Controlled addition under test, with the control passed either way.
+    if use_control_env:
+        with control(ctrl):
+            gidney_adder(a, b)
+    else:
+        gidney_adder(a, b, ctrl=ctrl[0])
+
+    # Undo it with the exact reference and return to the computational basis.
+    with invert():
+        _exact_controlled_add(list(a), list(b), ctrl[0])
+    _undecorate(qubits)
+
+    # Any wrong relative phase leaves weight outside |0...0>.
+    assert _probability_all_zero(a.qs, qubits, compile_mcm) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("compile_mcm", [False, True])
+@pytest.mark.parametrize("use_c_in, use_c_out", [(True, False), (False, True), (True, True)])
+@pytest.mark.parametrize("n", [1, 2, 3])
+def test_gidney_adder_controlled_with_carries_preserves_phases(n, use_c_in, use_c_out, compile_mcm):
+    """Controlled ``b += a + c_in`` with carry-out must be exact in phase."""
+    a, b, ctrl = QuantumFloat(n), QuantumFloat(n), QuantumBool()
+    c_in = QuantumBool() if use_c_in else None
+    c_out = QuantumBool() if use_c_out else None
+
+    # c_out starts in |0>; every input qubit is put into superposition.
+    inputs = [*a, *b, ctrl[0]] + ([c_in[0]] if use_c_in else [])
+    _decorate(inputs)
+
+    # Controlled addition under test.
+    gidney_adder(a, b, c_in=c_in, c_out=c_out, ctrl=ctrl[0])
+
+    # Undo it with the exact reference: with a carry-out, b and c_out together hold the (n + 1)-bit sum.
+    target = list(b) + ([c_out[0]] if use_c_out else [])
+    with invert():
+        _exact_controlled_add(list(a), target, ctrl[0])
+        if use_c_in:
+            _exact_controlled_add([c_in[0]], target, ctrl[0])
+    _undecorate(inputs)
+
+    # Any wrong relative phase leaves weight outside |0...0>.
+    measured = inputs + ([c_out[0]] if use_c_out else [])
+    assert _probability_all_zero(a.qs, measured, compile_mcm) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("use_iadd", [False, True])
+@pytest.mark.parametrize("n_a, n_b", [(1, 1), (2, 2), (2, 3), (3, 3)])
+def test_gidney_adder_jasp_controlled_preserves_phases(n_a, n_b, use_iadd):
+    """In Jasp, ``with control(c): b += a`` (default adder: gidney_adder) must be exact in phase."""
+
+    @terminal_sampling
+    def main():
+        # Put every input qubit into superposition; traced variables are indexed, not iterated.
+        a, b, ctrl = QuantumFloat(n_a), QuantumFloat(n_b), QuantumBool()
+        a_qubits = [a[i] for i in range(n_a)]
+        b_qubits = [b[i] for i in range(n_b)]
+        qubits = [*a_qubits, *b_qubits, ctrl[0]]
+        _decorate(qubits)
+
+        # Controlled addition under test.
+        with control(ctrl[0]):
+            if use_iadd:
+                b += a
+            else:
+                gidney_adder(a, b)
+
+        # Undo it with the exact reference and return to the computational basis.
+        with invert():
+            _exact_controlled_add(a_qubits, b_qubits, ctrl[0])
+        _undecorate(qubits)
+        return a, b, ctrl
+
+    # Any wrong relative phase leaves weight outside |0...0>.
+    assert main().get((0, 0, False), 0.0) == pytest.approx(1.0, abs=1e-4)
